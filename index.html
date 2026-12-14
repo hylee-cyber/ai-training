@@ -1,0 +1,456 @@
+
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+
+export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "냥냥 벽돌깨기" },
+      {
+        name: "description",
+        content: "키보드와 터치로 즐기는 고양이 얼굴 벽돌깨기 게임",
+      },
+      { property: "og:title", content: "냥냥 벽돌깨기" },
+      {
+        property: "og:description",
+        content: "귀여운 고양이 벽돌깨기 게임!",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: Index,
+});
+
+const W = 800;
+const H = 600;
+const R = 22;
+const COLS = 12;
+const ROWS = 5;
+
+const COLORS = [
+  "#ffb3c6",
+  "#ffd6a5",
+  "#fdffb6",
+  "#caffbf",
+  "#a0c4ff",
+];
+
+type GameState = "ready" | "play" | "over" | "win";
+
+type Cat = {
+  x: number;
+  y: number;
+  alive: boolean;
+  c: string;
+};
+
+function makeCats(): Cat[] {
+  const cats: Cat[] = [];
+  const gap = (W - COLS * R * 2) / (COLS + 1);
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      cats.push({
+        x: gap + R + c * (R * 2 + gap),
+        y: 70 + r * (R * 2 + 10),
+        alive: true,
+        c: COLORS[r] ?? "#fff",
+      });
+    }
+  }
+
+  return cats;
+}
+
+function drawCat(ctx: CanvasRenderingContext2D, k: Cat) {
+  const { x, y } = k;
+
+  // 얼굴
+  ctx.fillStyle = k.c;
+  ctx.strokeStyle = "#5a4a6a";
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.arc(x, y, R, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // 귀
+  ctx.fillStyle = "#fff8f0";
+
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + s * 13, y - 3);
+    ctx.lineTo(x + s * 15, y - 17);
+    ctx.lineTo(x + s * 4, y - 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 얼굴 안쪽
+  ctx.beginPath();
+  ctx.arc(x, y + 2, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // 눈
+  ctx.fillStyle = "#3a2a4a";
+  ctx.beginPath();
+  ctx.arc(x - 5, y, 1.8, 0, Math.PI * 2);
+  ctx.arc(x + 5, y, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 코
+  ctx.fillStyle = "#ff7aa2";
+  ctx.beginPath();
+  ctx.moveTo(x - 2, y + 4);
+  ctx.lineTo(x + 2, y + 4);
+  ctx.lineTo(x, y + 6);
+  ctx.fill();
+
+  // 수염
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+
+  for (const s of [-1, 1]) {
+    ctx.moveTo(x + s * 6, y + 6);
+    ctx.lineTo(x + s * 15, y + 4);
+    ctx.moveTo(x + s * 6, y + 8);
+    ctx.lineTo(x + s * 15, y + 9);
+  }
+
+  ctx.stroke();
+}
+
+function Index() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [hud, setHud] = useState({
+    score: 0,
+    lives: 3,
+    state: "ready" as GameState,
+  });
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+
+    if (!canvas || !ctx) return;
+
+    const keys = new Set<string>();
+
+    let cats = makeCats();
+
+    let px = W / 2;
+    let bx = W / 2;
+    let by = H - 60;
+
+    let previousBy = by;
+
+    let vx = 0;
+    let vy = 0;
+
+    let score = 0;
+    let lives = 3;
+
+    let state: GameState = "ready";
+    let raf = 0;
+
+    const PW = 110;
+    const PH = 14;
+    const BR = 8;
+    const PY = H - 40;
+
+    const sync = () => {
+      setHud({ score, lives, state });
+    };
+
+    const resetBall = () => {
+      bx = px;
+      by = PY - BR;
+      previousBy = by;
+      vx = 0;
+      vy = 0;
+    };
+
+    const launch = () => {
+      state = "play";
+      vx = (Math.random() - 0.5) * 6;
+      vy = -5.5;
+      sync();
+    };
+
+    const restart = () => {
+      cats = makeCats();
+      score = 0;
+      lives = 3;
+      state = "ready";
+      px = W / 2;
+      resetBall();
+      sync();
+    };
+
+    const handleAction = () => {
+      if (state === "over" || state === "win") {
+        restart();
+      } else if (state === "ready") {
+        launch();
+      }
+    };
+
+    // 키보드 조작
+    const down = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+
+      if (
+        key === " " ||
+        key === "enter" ||
+        key.startsWith("arrow")
+      ) {
+        e.preventDefault();
+      }
+
+      keys.add(key);
+
+      if (key === " " || key === "enter") {
+        handleAction();
+      }
+    };
+
+    const up = (e: KeyboardEvent) => {
+      keys.delete(e.key.toLowerCase());
+    };
+
+    // 브라우저 창 이탈 시 키 입력 초기화
+    const clearKeys = () => keys.clear();
+
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", clearKeys);
+
+    // 마우스 및 모바일 터치 조작
+    const movePaddle = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+
+      const scale = W / rect.width;
+      const mouseX = (e.clientX - rect.left) * scale;
+
+      px = Math.max(
+        PW / 2,
+        Math.min(W - PW / 2, mouseX)
+      );
+    };
+
+    const pointerAction = (e: PointerEvent) => {
+      movePaddle(e);
+      handleAction();
+    };
+
+    canvas.addEventListener("pointermove", movePaddle);
+    canvas.addEventListener("pointerdown", pointerAction);
+
+    // 게임 루프
+    const loop = () => {
+      if (keys.has("arrowleft") || keys.has("a")) {
+        px -= 9;
+      }
+
+      if (keys.has("arrowright") || keys.has("d")) {
+        px += 9;
+      }
+
+      px = Math.max(
+        PW / 2,
+        Math.min(W - PW / 2, px)
+      );
+
+      if (state === "ready") {
+        bx = px;
+        by = PY - BR;
+        previousBy = by;
+      }
+
+      if (state === "play") {
+        previousBy = by;
+
+        bx += vx;
+        by += vy;
+
+        // 좌우 벽 충돌
+        if (bx < BR || bx > W - BR) {
+          vx = -vx;
+          bx = Math.max(BR, Math.min(W - BR, bx));
+        }
+
+        // 상단 벽 충돌
+        if (by < BR) {
+          by = BR;
+          vy = Math.abs(vy);
+        }
+
+        // 패들 충돌
+        if (
+          vy > 0 &&
+          previousBy + BR <= PY &&
+          by + BR >= PY &&
+          bx >= px - PW / 2 - BR &&
+          bx <= px + PW / 2 + BR
+        ) {
+          const t = (bx - px) / (PW / 2);
+          const speed = Math.min(
+            Math.hypot(vx, vy) * 1.01,
+            12
+          );
+
+          const angle = t * 1.05;
+
+          vx = speed * Math.sin(angle);
+          vy = -speed * Math.cos(angle);
+
+          by = PY - BR;
+        }
+
+        // 고양이 충돌
+        for (const k of cats) {
+          if (!k.alive) continue;
+
+          const dx = bx - k.x;
+          const dy = by - k.y;
+          const distance = Math.hypot(dx, dy);
+
+          if (distance < R + BR) {
+            k.alive = false;
+            score += 10;
+
+            // 중심이 겹치는 예외 상황 방지
+            const nx = distance === 0 ? 0 : dx / distance;
+            const ny = distance === 0 ? 1 : dy / distance;
+
+            const dot = vx * nx + vy * ny;
+
+            if (dot < 0) {
+              vx -= 2 * dot * nx;
+              vy -= 2 * dot * ny;
+            }
+
+            sync();
+            break;
+          }
+        }
+
+        // 모든 고양이를 제거하면 승리
+        if (cats.every((k) => !k.alive)) {
+          state = "win";
+          sync();
+        }
+
+        // 공을 놓치면 목숨 감소
+        if (state === "play" && by > H + 20) {
+          lives--;
+
+          state = lives <= 0 ? "over" : "ready";
+
+          resetBall();
+          sync();
+        }
+      }
+
+      // 화면 그리기
+      ctx.fillStyle = "#2b2240";
+      ctx.fillRect(0, 0, W, H);
+
+      // 고양이 그리기
+      cats.forEach((k) => {
+        if (k.alive) drawCat(ctx, k);
+      });
+
+      // 패들 그리기
+      ctx.fillStyle = "#ffb3c6";
+      ctx.beginPath();
+      ctx.roundRect(
+        px - PW / 2,
+        PY,
+        PW,
+        PH,
+        7
+      );
+      ctx.fill();
+
+      // 공 그리기
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(bx, by, BR, 0, Math.PI * 2);
+      ctx.fill();
+
+      raf = requestAnimationFrame(loop);
+    };
+
+    loop();
+
+    // 이벤트 및 애니메이션 정리
+    return () => {
+      cancelAnimationFrame(raf);
+
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", clearKeys);
+
+      canvas.removeEventListener("pointermove", movePaddle);
+      canvas.removeEventListener("pointerdown", pointerAction);
+    };
+  }, []);
+
+  const messages: Record<GameState, string> = {
+    ready: "스페이스바 또는 화면을 터치하여 시작하세요!",
+    play: "",
+    over: "게임 오버! 화면을 터치하여 다시 시작하세요.",
+    win: "모든 고양이를 깼어요! 🎉 다시 도전하세요!",
+  };
+
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#1a1428] p-4 text-[#fdf0ff]">
+
+      <h1 className="text-3xl sm:text-4xl font-bold text-center">
+        🐱 냥냥 벽돌깨기
+      </h1>
+
+      <div className="flex gap-8 text-lg font-semibold">
+        <span>점수: {hud.score}</span>
+        <span>
+          목숨: {"❤️".repeat(Math.max(0, hud.lives))}
+        </span>
+      </div>
+
+      <div className="w-full max-w-[800px] relative">
+        <canvas
+          ref={canvasRef}
+          width={W}
+          height={H}
+          className="block w-full h-auto rounded-xl border-4 border-[#ffb3c6] touch-none"
+          aria-label="고양이 벽돌깨기 게임 화면"
+        />
+
+        {messages[hud.state] && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/40 rounded-xl p-4 pointer-events-none">
+            <p className="text-center text-lg sm:text-2xl font-bold text-white drop-shadow-lg">
+              {messages[hud.state]}
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="text-center text-sm sm:text-base opacity-90 space-y-2">
+        <p>⌨️ PC: ← → 방향키 또는 A, D 키로 이동</p>
+        <p>📱 모바일: 화면을 드래그하여 패들 이동</p>
+        <p>🚀 스페이스바, Enter 또는 화면 터치로 시작</p>
+      </div>
+
+      <p className="text-xs opacity-60">
+        고양이 60마리를 모두 구출하세요! 🐾
+      </p>
+
+    </main>
+  );
+}
